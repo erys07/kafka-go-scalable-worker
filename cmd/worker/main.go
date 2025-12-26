@@ -11,6 +11,9 @@ import (
 	"syscall"
 	"time"
 
+	kafkaadapter "github.com/erys07/kafka-go-scalable-worker/internal/adapters/kafka"
+	"github.com/erys07/kafka-go-scalable-worker/internal/application"
+	"github.com/erys07/kafka-go-scalable-worker/internal/domain"
 	"github.com/segmentio/kafka-go"
 )
 
@@ -38,9 +41,11 @@ func loadDefaultConfig() WorkerConfig {
 	}
 }
 
-func processMessage(ctx context.Context, m *kafka.Message) error {
-	_ = m.Key
-	_ = m.Value
+type SimplerProcessor struct {
+}
+
+func (p SimplerProcessor) ProcessEvent(ctx context.Context, msg domain.Message) error {
+	log.Printf("processing topic: %s, partition: %d, offset: %d", msg.Topic, msg.Partition, msg.Offset)
 	return nil
 }
 
@@ -131,16 +136,22 @@ func main() {
 	var wg sync.WaitGroup
 	wg.Add(cfg.Workers)
 
+	processor := SimplerProcessor{}
+	uc := application.ProcessEvent{Processor: processor}
+
 	for i := 0; i < cfg.Workers; i++ {
 		go func() {
 			defer wg.Done()
 			for m := range jobs {
 				pctx, cancel := context.WithTimeout(ctx, cfg.ProcessTimeout)
-				err := processMessage(pctx, &m)
+
+				dmsg := kafkaadapter.ToDomain(m)
+
+				err := uc.Execute(pctx, dmsg)
 				cancel()
 
 				if err != nil {
-					log.Printf("process message error: %v", err)
+					log.Printf("execute process event error: %v", err)
 					continue
 				}
 
