@@ -93,10 +93,38 @@ func main() {
 	}()
 
 	go func() {
-		for m := range commits {
-			cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			_ = r.CommitMessages(cctx, m)
-			cancel()
+		batch := make([]kafka.Message, 0, 100)
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case m, ok := <-commits:
+				if !ok {
+					if len(batch) > 0 {
+						cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+						_ = r.CommitMessages(cctx, batch...)
+						cancel()
+					}
+					return
+				}
+				batch = append(batch, m)
+				if len(batch) >= 100 {
+					cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+					_ = r.CommitMessages(cctx, batch...)
+					cancel()
+					batch = batch[:0]
+				}
+			case <-ticker.C:
+				if len(batch) > 0 {
+					cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+					_ = r.CommitMessages(cctx, batch...)
+					cancel()
+					batch = batch[:0]
+				}
+			case <-ctx.Done():
+				return
+			}
 		}
 	}()
 
