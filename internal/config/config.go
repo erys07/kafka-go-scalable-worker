@@ -28,7 +28,6 @@ func LoadDefault() WorkerConfig {
 	}
 }
 
-// Implement worker.Config interface
 func (c WorkerConfig) GetWorkers() int {
 	return c.Workers
 }
