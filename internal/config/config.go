@@ -23,8 +23,8 @@ func LoadDefault() WorkerConfig {
 		MinBytes:       10e3, // 10KB
 		MaxBytes:       10e6, // 10MB
 		ProcessTimeout: 3 * time.Second,
-		Workers:        10,
-		Buffer:         1000,
+		Workers:        300,
+		Buffer:         20000,
 	}
 }
 
