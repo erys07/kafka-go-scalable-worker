@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	kafkaadapter "github.com/erys07/kafka-go-scalable-worker/internal/adapters/kafka"
@@ -15,6 +16,10 @@ type Worker struct {
 	reader    Reader
 	processor Processor
 	config    Config
+
+	processedCount int64
+	errorCount     int64
+	startTime      time.Time
 }
 
 func New(cfg Config, reader Reader, processor Processor) *Worker {
@@ -22,6 +27,7 @@ func New(cfg Config, reader Reader, processor Processor) *Worker {
 		reader:    reader,
 		processor: processor,
 		config:    cfg,
+		startTime: time.Now(),
 	}
 }
 
@@ -44,7 +50,8 @@ func (w *Worker) Start(ctx context.Context) error {
 	log.Printf("shutdown signal received, closing commits channel")
 	close(commits)
 	wg.Wait()
-	log.Printf("worker shutting down")
+
+	w.logFinalStats()
 
 	return nil
 }
@@ -112,6 +119,33 @@ func (w *Worker) startCommitter(ctx context.Context, commits <-chan kafka.Messag
 	}
 }
 
+func (w *Worker) logFinalStats() {
+	processed := atomic.LoadInt64(&w.processedCount)
+	errors := atomic.LoadInt64(&w.errorCount)
+	elapsed := time.Since(w.startTime)
+
+	if processed > 0 {
+		throughput := float64(processed) / elapsed.Seconds()
+		log.Printf("")
+		log.Printf("═══════════════════════════════════════════════════════")
+		log.Printf("📊 FINAL STATISTICS")
+		log.Printf("═══════════════════════════════════════════════════════")
+		log.Printf("✅ Messages processed: %d", processed)
+		log.Printf("❌ Errors: %d", errors)
+		log.Printf("⏱️  Total time: %v", elapsed.Round(time.Millisecond))
+		log.Printf("🚀 Throughput: %.2f msg/s", throughput)
+		log.Printf("🎯 Target: 16,667 msg/s (1M/min)")
+
+		if throughput >= 16667 {
+			log.Printf("✅ SUCCESS: Target achieved!")
+		} else {
+			log.Printf("⚠️  Below target: %.2f%% of target", (throughput/16667)*100)
+		}
+		log.Printf("═══════════════════════════════════════════════════════")
+		log.Printf("")
+	}
+}
+
 func (w *Worker) startWorker(ctx context.Context, wg *sync.WaitGroup, jobs <-chan kafka.Message, commits chan<- kafka.Message) {
 	defer wg.Done()
 
@@ -124,9 +158,12 @@ func (w *Worker) startWorker(ctx context.Context, wg *sync.WaitGroup, jobs <-cha
 		cancel()
 
 		if err != nil {
+			atomic.AddInt64(&w.errorCount, 1)
 			log.Printf("process message error: %v", err)
 			continue
 		}
+
+		atomic.AddInt64(&w.processedCount, 1)
 
 		select {
 		case commits <- m:
